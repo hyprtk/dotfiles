@@ -60,7 +60,23 @@ add_mkinitcpio_module() {
     hyprtk_run_root sed -i "s/MODULES=()/MODULES=($1)/" /etc/mkinitcpio.conf 2>/dev/null || true
 }
 
-echo "
+# Optional non-interactive pick, so the same stack can be installed later
+# (`hyprtk-gpu --nvidia`) or scripted without touching the prompt.
+case "${1:-}" in
+1 | --intel)  GRAPHICSCARD=1 ;;
+2 | --amd)    GRAPHICSCARD=2 ;;
+3 | --nvidia) GRAPHICSCARD=3 ;;
+4 | --skip | --later) GRAPHICSCARD=4 ;;
+"") ;;
+*)
+    echo "  ✗ unknown option '$1' (use --intel, --amd, --nvidia or --skip)" >&2
+    exit 2
+    ;;
+esac
+
+if [ -z "${GRAPHICSCARD:-}" ]; then
+    _gpu_hint="$(lspci -nn 2>/dev/null | grep -iE 'vga|3d|display' | head -n1)"
+    echo "
 #########################################################
 #                                                       #
 #            Which Graphics Card do you have?           #
@@ -70,11 +86,22 @@ echo "
 1) Intel
 2) AMD
 3) Nvidia
+4) Skip — install drivers later (hyprtk-gpu)
 Defaults to AMD if you choose
 something else
 "
-echo ""
-read -r GRAPHICSCARD
+    [ -n "$_gpu_hint" ] && echo " Detected: $_gpu_hint"
+    echo ""
+    # A closed stdin (keybind, bar, detached launch) reads EOF here, which used
+    # to fall silently through to the AMD default — refuse instead, because the
+    # wrong driver stack is worse than none. Piped answers still work: the
+    # container dry-run feeds this choice with `echo 2 | 1-install.sh`.
+    if ! read -r GRAPHICSCARD; then
+        echo "  ✗ no answer on stdin — run 'hyprtk-gpu' in a terminal, or pass" >&2
+        echo "    --intel / --amd / --nvidia / --skip." >&2
+        exit 1
+    fi
+fi
 
 case "$GRAPHICSCARD" in
 1)
@@ -127,6 +154,15 @@ case "$GRAPHICSCARD" in
     aur_install "${AUR[@]}"
     regen_initramfs
     ;;
+# Deferred on purpose: nothing is installed now. hyprtk-gpu re-runs this same
+# script when the user is ready (the drivers are also fine to install from a
+# different session, so there is no state to record). This arm must precede
+# the catch-all below for the same reason as the Nvidia arm.
+4)
+    echo ""
+    echo "  → GPU drivers skipped. Install them at any time with:"
+    echo "      hyprtk-gpu"
+    ;;
 # The AMD arm keeps the catch-all ("defaults to AMD"), so it must come *after*
 # the explicit 3) arm — otherwise `*` also matches "3" and Nvidia is unreachable.
 2|*)
@@ -146,10 +182,22 @@ esac
 
 echo ""
 clear
-echo "
+if [ "${GRAPHICSCARD:-}" = "4" ]; then
+    echo "
+#########################################################
+#                                                       #
+#            GPU drivers were skipped                   #
+#                                                       #
+#   Install them later with:  hyprtk-gpu                #
+#                                                       #
+#########################################################
+"
+else
+    echo "
 #########################################################
 #                                                       #
 #         Your Graphics Card has been installed         #
 #                                                       #
 #########################################################
 "
+fi

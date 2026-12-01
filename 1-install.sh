@@ -679,9 +679,12 @@ if ! $GUM confirm --prompt.foreground=5 "Start the installation now?"; then
 fi
 
 # ── Graphics card ─────────────────────────────────────────────────────────
+# The prompt offers "Skip — install drivers later"; that path installs nothing
+# and the same stack can be installed afterwards with `hyprtk-gpu` (installed
+# from installer/standalone). See hypr/packages/graphics-card.sh.
 _step "Graphics Card Setup"
 bash "$SCRIPT_DIR/hypr/packages/graphics-card.sh"
-_ok "Graphics card configured"
+_ok "Graphics card step finished"
 
 # ── Confirm core apps ────────────────────────────────────────────────────
 if ! $GUM confirm --prompt.foreground=5 "Install core apps now?"; then
@@ -872,6 +875,8 @@ else
     _step "NVIDIA Information"
     echo -e "${WHITE}  If you installed an NVIDIA card, follow the instructions in:${NC}"
     echo -e "${CYAN}  ~/hyprtk/hypr/nvidia.lua${NC}"
+    echo -e "${WHITE}  Drivers skipped earlier? Install them any time with:${NC}"
+    echo -e "${CYAN}  hyprtk-gpu --nvidia${NC}"
     $GUM input --placeholder "Press Enter to continue..."
 
     # ── Confirm dotfiles ────────────────────────────────────────────────

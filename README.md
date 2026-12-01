@@ -50,6 +50,11 @@ sh ./1-install.sh
 The installer is a guided `gum` TUI: it detects your distro, then asks about
 package groups, dotfiles and services before installing everything.
 
+The graphics-card step can be deferred: choose **4) Skip — install drivers
+later** and run `hyprtk-gpu` (Intel / AMD / Nvidia, or `--intel`/`--amd`/
+`--nvidia`) whenever the machine is ready. Re-running is safe — packages
+install with `--needed`.
+
 > Every system is different — results can vary. Review the prompts before accepting.
 
 ## Portability

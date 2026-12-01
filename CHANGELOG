@@ -1,5 +1,31 @@
 # Changelog
 
+## [v1.20.21] - 2026-12-01
+
+### Added
+
+- **Install the GPU drivers later.** The installer's graphics-card prompt
+  (`hypr/packages/graphics-card.sh`) gains **4) Skip — install drivers later**,
+  so a machine can finish installing before its card is chosen or the drivers
+  are wanted. The deferred path installs nothing and prints the command that
+  does: **`hyprtk-gpu`**, a new helper in `installer/standalone/` (so it lands
+  on `~/.local/bin` with the rest of the standalone scripts).
+- `hyprtk-gpu` re-runs the same script, so both paths install exactly the same
+  packages for the detected distro family: no argument asks which card,
+  `--intel` / `--amd` / `--nvidia` / `--skip` go straight through, and
+  `--list` prints the package list. Launched with no tty (keybind, bar) it
+  opens the shared `hyprtk-menu` terminal instead of reading EOF, and the
+  prompt itself now refuses a tty-less read rather than falling through to the
+  AMD default.
+- The prompt shows the detected card above it (`lspci`), and the NVIDIA
+  information step points at `hyprtk-gpu --nvidia` for anyone who skipped.
+  On a live-ISO install `hyprtk-first-run` links `hyprtk-gpu` from the trimmed
+  `~/hyprtk` tree, which is what it re-runs.
+
+Gate: T1 1402 resolvable / 26 AUR / 88 allow-listed / 0 unexpected, T2 9/9,
+audit 1517 rows / 0 Unexpected / 0 TODO — identical to v1.20.20, as expected
+for a change that adds no package names.
+
 ## [v1.20.20] - 2026-11-27
 
 ### Fixes

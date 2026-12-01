@@ -119,6 +119,12 @@ for name in hyprtk-bar-qt hyprtk-bar-qt-arc-toggle hyprtk-bar-qt-clipboard-toggl
     [ -x "$SYS_BIN/$name" ] || continue
     ln -sfn "$SYS_BIN/$name" "$HOME/.local/bin/$name"
 done
+# hyprtk-gpu comes with the dotfiles tree rather than the system payload (it
+# re-runs hypr/packages/graphics-card.sh), and the trimmed ~/hyprtk on the
+# image is what it needs — so link it from there.
+if [ -x "$REPO/installer/standalone/hyprtk-gpu" ]; then
+    ln -sfn "$REPO/installer/standalone/hyprtk-gpu" "$HOME/.local/bin/hyprtk-gpu"
+fi
 for item in scripts hyprquickframe; do
     [ -e "$SYS_BAR/$item" ] || continue
     [ -e "$HOME/.local/share/hyprtk-bar-qt/$item" ] || \

@@ -10,6 +10,19 @@ please read the ~/hyprtk/hypr/nvidia.lua for setup and configuration of your GPU
 please install the xf86-video-amdgpu drivers and add to the modules section of your /etc/mkinicpio.conf
 and run sudo mkinitcpio -P (Please ensure you have your kernels headers installed)
 
+# GPU Drivers After Install
+
+the installer asks which graphics card you have, and that prompt now offers
+"Skip — install drivers later". run this any time to install (or re-install)
+the same stack:
+
+  hyprtk-gpu            *ask which card*
+  hyprtk-gpu --amd      *no prompt* (`--intel`, `--nvidia`, `--skip`, `--list`)
+
+re-running is safe (every package installs with `--needed`), and it shows the
+card it detects above the prompt. for NVIDIA, read `~/hyprtk/hypr/nvidia.lua`
+afterwards — that file explains the rest of the setup.
+
 # Quick Keybinds
 
   Super = Windows Key

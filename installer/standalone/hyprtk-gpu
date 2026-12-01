@@ -1,0 +1,75 @@
+#!/bin/bash
+# ── hyprtk-gpu ────────────────────────────────────────────────────────────
+# Install (or re-install) the graphics card driver stack after the fact.
+#
+# `1-install.sh` runs hypr/packages/graphics-card.sh during the install and
+# offers a "Skip — install drivers later" choice; this is what "later" looks
+# like. It re-runs the same script, so both paths install exactly the same
+# packages for the detected distro family.
+#
+#   hyprtk-gpu              ask which card, then install its stack
+#   hyprtk-gpu --intel      no prompt
+#   hyprtk-gpu --amd        no prompt
+#   hyprtk-gpu --nvidia     no prompt (also does the GRUB/mkinitcpio tweaks)
+#   hyprtk-gpu --skip       do nothing (the deferred choice)
+#   hyprtk-gpu --list       print the package list for this distro
+#
+# Root is requested through the shared pkgmanager helpers (sudo/doas), so run
+# it as your normal user — the same way the installer does.
+set -u
+
+_find_tree() {
+    local cand self
+    self="$(realpath -m "${BASH_SOURCE[0]}")"
+    # 1) explicit override, 2) this script's own checkout
+    # (…/installer/standalone/hyprtk-gpu → three levels up), 3) the standard
+    # live clone. Anything else must set HYPRTK_DIR.
+    for cand in "${HYPRTK_DIR:-}" "$(dirname "$(dirname "$(dirname "$self")")")" "$HOME/hyprtk"; do
+        [ -n "$cand" ] || continue
+        if [ -f "$cand/hypr/packages/graphics-card.sh" ]; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+case "${1:-}" in
+-h | --help)
+    cat <<'EOF'
+hyprtk-gpu — install or re-install the graphics card drivers
+
+  hyprtk-gpu              ask which card (Intel / AMD / Nvidia / skip)
+  hyprtk-gpu --intel      install the Intel stack
+  hyprtk-gpu --amd        install the AMD stack
+  hyprtk-gpu --nvidia     install the Nvidia stack (+ GRUB/mkinitcpio tweaks)
+  hyprtk-gpu --skip       skip now, decide later
+  hyprtk-gpu --list       print the package list for this distro family
+
+The installer's "Skip — install drivers later" choice means this command.
+Re-running it is safe: every package is installed with --needed.
+EOF
+    exit 0
+    ;;
+esac
+
+tree="$(_find_tree)" || {
+    echo "hyprtk-gpu: cannot find the hyprtk tree (hypr/packages/graphics-card.sh)." >&2
+    echo "            A clone of the dotfiles provides it:" >&2
+    echo "              git clone https://github.com/hyprtk/dotfiles.git ~/hyprtk" >&2
+    echo "            or set HYPRTK_DIR to an existing clone and retry." >&2
+    exit 1
+}
+
+# Keybinds, the bar and anything spawned detached have no tty, so the prompt
+# cannot render and the read would fall back to the AMD default. Only the
+# prompt needs one — an explicit --intel/--amd/--nvidia/--skip runs as-is —
+# so the shared menu wrapper re-executes *this* script inside a terminal
+# (hyprtk-menu window) when no argument was given.
+if [ "${1:-}" = "" ] && [ ! -t 0 ] && [ -z "${HYPRTK_MENU_IN_TERM:-}" ] &&
+    [ -f "$tree/installer/scripts/menu.sh" ]; then
+    # shellcheck source=../scripts/menu.sh
+    . "$tree/installer/scripts/menu.sh"
+fi
+
+exec bash "$tree/hypr/packages/graphics-card.sh" "$@"
