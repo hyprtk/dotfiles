@@ -3,7 +3,7 @@
 <img src="docs/branding/banner.png" alt="hyprtk-bar-qt — part of the hyprtk suite" width="100%" />
 
 [![suite](https://img.shields.io/badge/suite-hyprtk-02DEDE?style=flat-square&labelColor=05060B)](https://github.com/hyprtk)
-[![version](https://img.shields.io/badge/version-0.43.32-FD4FB6?style=flat-square&labelColor=05060B)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.43.34-FD4FB6?style=flat-square&labelColor=05060B)](CHANGELOG.md)
 [![wiki](https://img.shields.io/badge/wiki-bar-qt-C084FC?style=flat-square&labelColor=05060B)](https://github.com/hyprtk/hyprtk-bar-qt/wiki)
 [![license](https://img.shields.io/badge/license-GPL--2.0-5FB8F5?style=flat-square&labelColor=05060B)](LICENSE)
 
@@ -223,6 +223,14 @@ Hyprland binds are set (the bar watches its own move FIFO):
 bind  = SUPER SHIFT, mouse:272, exec, hyprtk-bar-qt-widget-move start
 bindr = SUPER SHIFT, mouse:272, exec, hyprtk-bar-qt-widget-move stop
 ```
+
+A widget dropped against the right or bottom edge remembers that edge
+(`anchor_x` / `anchor_y` in its config block), so it follows the edge when an
+output changes size — a PiP/PBP switch or a resolution change — instead of
+staying in the coordinates of the old screen. A widget that was not dropped
+against an edge keeps its pixel position; anything that would fall outside a
+shrunken screen is clamped on screen for display only and returns when the
+screen grows back.
 
 Notifications (the `org.freedesktop.Notifications` daemon + toasts) are
 **enabled by default**; only one process can own that bus name, so the bar kills

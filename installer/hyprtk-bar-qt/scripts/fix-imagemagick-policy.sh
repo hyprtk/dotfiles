@@ -18,6 +18,10 @@ POLICIES=(
     /etc/IM-7/policy.xml
     /etc/ImageMagick-7/policy.xml
     /etc/ImageMagick-6/policy.xml
+    # openSUSE ships the policy outside /etc (read-only vendor tree)
+    /usr/etc/IM-7/policy.xml
+    /usr/etc/ImageMagick-7/policy.xml
+    /usr/etc/ImageMagick-6/policy.xml
 )
 
 if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
@@ -36,12 +40,16 @@ as_root() {
 changed=0
 for f in "${POLICIES[@]}"; do
     [ -f "$f" ] || continue
-    grep -qE 'domain="module"[^>]*TXT' "$f" || continue
+    # The module restriction may be on one line or wrapped (openSUSE wraps
+    # `domain="module"` and its `pattern="…TXT…"` onto the next line), so look
+    # for the pair rather than a single-line regex.
+    grep -q 'domain="module"' "$f" || continue
+    grep -q 'TXT' "$f" || continue
     as_root cp -n "$f" "$f.hyprtk-bak" 2>/dev/null || true
     before="$(grep -c 'TXT' "$f" 2>/dev/null || true)"
     # Only touch the module-domain line(s); a bare `s/TXT,//` would strip TXT
     # from every coder policy in the file.
-    if ! as_root sed -i '/domain="module"/{s/TXT,//g; s/,TXT//g}' "$f"; then
+    if ! as_root sed -i '/domain="module"/{N; s/TXT,//g; s/,TXT//g}' "$f"; then
         echo "failed to update $f" >&2
         continue
     fi

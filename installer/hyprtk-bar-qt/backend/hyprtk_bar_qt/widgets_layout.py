@@ -7,6 +7,8 @@ uniform cell (the widest member). Toolkit-free and testable.
 Usage::
 
     python3 widgets_layout.py layout --json '<widgets config block>'
+    python3 widgets_layout.py refit --screen DP-2 \
+        --old-sig 'DP-2:1920x1080@1' --new-sig 'DP-2:3840x1080@1'
 """
 
 from __future__ import annotations
@@ -45,6 +47,38 @@ def _as_int(v, default: int = 0) -> int:
         return default
 
 
+def _groups(widgets: dict) -> dict:
+    """``{group_id: [(snap_order, id, block)]}`` for every non-empty snap group."""
+    groups: dict[str, list] = {}
+    for wid, block in (widgets or {}).items():
+        if not isinstance(block, dict):
+            continue
+        group = str(block.get("snap_group") or "").strip()
+        if not group:
+            continue
+        groups.setdefault(group, []).append((block.get("snap_order", 0), wid, block))
+    return groups
+
+
+def _natural(block: dict, measured: dict | None):
+    """A widget's natural (unconstrained) size — config first, then measured."""
+    measured = measured or {}
+    cw = max(_as_int(block.get("width"), 0), _as_int(measured.get("w"), 0)) or 200
+    ch = max(_as_int(block.get("height"), 0), _as_int(measured.get("h"), 0)) or 120
+    return cw, ch
+
+
+def _anchor_xy(block: dict, default: int = 40) -> tuple[int, int]:
+    """The group anchor's stored position; a pinned member falls back to the inset."""
+    mx = block.get("margin_x")
+    my = block.get("margin_y")
+    x = _as_int(mx, default) if mx is not None else default
+    y = _as_int(my, default) if my is not None else default
+    if str(block.get("position") or "free") != "free":
+        return default, default
+    return x, y
+
+
 def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = None) -> dict:
     """``{id: {x, y, w, h}}`` for every widget that is in a snap group.
 
@@ -54,25 +88,11 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
     group is clamped on-screen).
     """
     heights = heights or {}
-    groups: dict[str, list] = {}
-    for wid, block in (widgets or {}).items():
-        if not isinstance(block, dict):
-            continue
-        group = str(block.get("snap_group") or "").strip()
-        if not group:
-            continue
-        groups.setdefault(group, []).append((block.get("snap_order", 0), wid, block))
-
     out: dict = {}
-    for members in groups.values():
+    for members in _groups(widgets).values():
         members.sort(key=lambda m: (m[0], m[1]))
         axis = str(members[0][2].get("snap_axis") or "horizontal")
-        nat = []
-        for _order, wid, block in members:
-            measured = heights.get(wid) or {}
-            cw = max(_as_int(block.get("width"), 0), _as_int(measured.get("w"), 0)) or 200
-            ch = max(_as_int(block.get("height"), 0), _as_int(measured.get("h"), 0)) or 120
-            nat.append((cw, ch))
+        nat = [_natural(block, heights.get(wid)) for _order, wid, block in members]
         cell_w = max(n[0] for n in nat)
         cell_h = max(n[1] for n in nat)
         count = len(members)
@@ -88,14 +108,7 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
         # Anchor the group on its first (top/left-most) member, so snapping a
         # widget onto an existing group does not relocate the group. The dropped
         # widget is appended (ordered by its on-screen position in ``snap``).
-        anchor_block = members[0][2]
-        mx = anchor_block.get("margin_x")
-        my = anchor_block.get("margin_y")
-        ref_x = _as_int(mx, 40) if mx is not None else 40
-        ref_y = _as_int(my, 40) if my is not None else 40
-        if str(anchor_block.get("position") or "free") != "free":
-            ref_x, ref_y = 40, 40
-        base_x, base_y = ref_x, ref_y
+        base_x, base_y = _anchor_xy(members[0][2])
 
         # Keep the whole group inside the usable area (origin = the bar inset,
         # so the group is shifted as a unit and the top member is not clamped
@@ -120,12 +133,129 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
     return out
 
 
-def set_position(widget_id: str, x: int, y: int, config_path: Path = BAR_CONFIG) -> bool:
+def parse_sig(sig: str) -> dict:
+    """``{output: (w, h)}`` from a screens geometry signature.
+
+    The shell builds it as ``name:WxH@scale`` entries joined by ``|`` (see the
+    ``Loader`` in ``shell.qml``); anything unparseable is skipped.
+    """
+    out: dict = {}
+    for entry in str(sig or "").split("|"):
+        name, _, geom = entry.partition(":")
+        wh = geom.split("@")[0]
+        w, _, h = wh.partition("x")
+        try:
+            out[name.strip()] = (int(w), int(h))
+        except ValueError:
+            continue
+    return out
+
+
+def refit(widgets: dict, heights: dict | None, old, new, boundary: int) -> dict:
+    """``{id: {x, y}}`` re-anchored for an output that changed size.
+
+    Positions are stored in pixels, so a screen that shrinks (picture-by-
+    picture, a resolution switch) would leave a right-edge layout stored in the
+    small coordinate space — and in the middle of the screen once it grows back.
+    A widget (or snap group) only follows an edge it was explicitly dropped
+    against: ``WidgetMove`` records ``anchor_x``/``anchor_y`` when a drop lands
+    on the right/bottom edge, so a deliberately mid-screen widget is never
+    relocated. Left/top edges do not move, so they need no anchor.
+    """
+    heights = heights or {}
+    out: dict = {}
+    try:
+        ow, oh = int(old[0]), int(old[1])
+        nw, nh = int(new[0]), int(new[1])
+    except (TypeError, ValueError, IndexError):
+        return out
+    if min(ow, oh, nw, nh) <= 0 or (ow, oh) == (nw, nh):
+        return out
+    b = max(0, int(boundary))
+    grouped: set = set()
+
+    for members in _groups(widgets).values():
+        members.sort(key=lambda m: (m[0], m[1]))
+        grouped.update(wid for _order, wid, _block in members)
+        anchor = members[0][2]
+        axis = str(anchor.get("snap_axis") or "horizontal")
+        nat = [_natural(block, heights.get(wid)) for _order, wid, block in members]
+        cell_w = max(n[0] for n in nat)
+        cell_h = max(n[1] for n in nat)
+        count = len(members)
+        span_x = cell_w if axis == "vertical" else count * cell_w + (count - 1) * SNAP_GAP
+        span_y = cell_h if axis == "horizontal" else count * cell_h + (count - 1) * SNAP_GAP
+        base_x, base_y = _anchor_xy(anchor)
+        dx = dy = 0
+        if nw != ow and str(anchor.get("anchor_x") or "") == "right":
+            dx = max(b, nw - b - span_x) - base_x
+        if nh != oh and str(anchor.get("anchor_y") or "") == "bottom":
+            dy = max(b, nh - b - span_y) - base_y
+        if not dx and not dy:
+            continue
+        # Only the anchor's margin is read when the group is laid out — each
+        # member's own margin is stale by design (see ``snap``). Rewriting them
+        # with a shared delta compounds on a second pass, so leave them alone.
+        anchor_wid = members[0][1]
+        out[anchor_wid] = {"x": max(b, base_x + dx), "y": max(b, base_y + dy)}
+
+    for wid, block in (widgets or {}).items():
+        if wid in grouped or not isinstance(block, dict):
+            continue
+        if str(block.get("position") or "free") != "free":
+            continue
+        w, h = _natural(block, heights.get(wid))
+        x = _as_int(block.get("margin_x"), 40)
+        y = _as_int(block.get("margin_y"), 40)
+        nx, ny = x, y
+        if nw != ow and str(block.get("anchor_x") or "") == "right":
+            nx = max(b, nw - b - w)
+        if nh != oh and str(block.get("anchor_y") or "") == "bottom":
+            ny = max(b, nh - b - h)
+        if (nx, ny) != (x, y):
+            out[wid] = {"x": nx, "y": ny}
+    return out
+
+
+def refit_config(old_sig: str, new_sig: str, screen: str, heights: dict | None,
+                 config_path: Path = BAR_CONFIG, *, boundary: int = 41) -> dict:
+    """Re-anchor edge-dropped widgets for an output that changed size.
+
+    Both signatures come from the shell: the one it had before the change and
+    the one it has now. Only *screen*'s own size difference is used, so another
+    monitor's change (or a focus change) can never move this layout.
+    """
+    old = parse_sig(old_sig)
+    new = parse_sig(new_sig)
+    before = old.get(screen)
+    after = new.get(screen)
+    if not screen or before is None or after is None:
+        return {"ok": False, "changed": 0, "reason": "screen not in both signatures"}
+    try:
+        data = json.loads(config_path.read_text())
+    except (OSError, ValueError):
+        return {"ok": False, "changed": 0, "reason": "no config"}
+    widgets = data.get("widgets") or {}
+    shifts = refit(widgets, heights, before, after, boundary)
+    for wid, pos in shifts.items():
+        block = widgets.get(wid)
+        if isinstance(block, dict):
+            block["margin_x"] = int(pos["x"])
+            block["margin_y"] = int(pos["y"])
+    if shifts:
+        _write(data, config_path)
+    return {"ok": True, "changed": len(shifts), "from": list(before), "to": list(after)}
+
+
+def set_position(widget_id: str, x: int, y: int, config_path: Path = BAR_CONFIG,
+                 edge_x: str = "none", edge_y: str = "none") -> bool:
     """Persist a dragged widget's free position into the widgets block.
 
     A dragged widget is detached from its snap group (its ``snap_group`` is
     cleared) so the group layout does not immediately snap it back, matching
-    the GTK bar.
+    the GTK bar. ``edge_x``/``edge_y`` record a drop made *against* the
+    right/bottom edge, so the widget follows that edge when an output changes
+    size (see ``refit``).
     """
     try:
         data = json.loads(config_path.read_text())
@@ -137,6 +267,8 @@ def set_position(widget_id: str, x: int, y: int, config_path: Path = BAR_CONFIG)
     block["margin_x"] = int(x)
     block["margin_y"] = int(y)
     block["snap_group"] = ""
+    block["anchor_x"] = edge_x if edge_x in ("right", "left") else "none"
+    block["anchor_y"] = edge_y if edge_y in ("bottom", "top") else "none"
     block.pop("snap_anchor", None)
     try:
         config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,11 +338,14 @@ def _new_group_id(widgets: dict) -> str:
     return f"g{index}"
 
 
-def snap(widget_id: str, x: int, y: int, rects: dict, config_path: Path = BAR_CONFIG) -> dict:
+def snap(widget_id: str, x: int, y: int, rects: dict, config_path: Path = BAR_CONFIG,
+         edge_x: str = "none", edge_y: str = "none") -> dict:
     """Persist a dropped position and join the nearest adjacent widget's group.
 
     *rects* maps ``id -> {x, y, w, h}`` (on-screen) for every widget; the moved
-    widget's entry is overridden with the dropped ``x``/``y``. Returns
+    widget's entry is overridden with the dropped ``x``/``y``. ``edge_x``/
+    ``edge_y`` record a drop made against the right/bottom edge so the widget
+    follows that edge when an output changes size. Returns
     ``{"ok", "snapped", ...}``.
     """
     rects = {k: dict(v) for k, v in (rects or {}).items()}
@@ -226,6 +361,8 @@ def snap(widget_id: str, x: int, y: int, rects: dict, config_path: Path = BAR_CO
     block["position"] = "free"
     block["margin_x"] = int(x)
     block["margin_y"] = int(y)
+    block["anchor_x"] = edge_x if edge_x in ("right", "left") else "none"
+    block["anchor_y"] = edge_y if edge_y in ("bottom", "top") else "none"
 
     moved = rects.get(widget_id)
     best = None  # (gap, target_group, target_wid, axis)
@@ -327,6 +464,10 @@ def snap(widget_id: str, x: int, y: int, rects: dict, config_path: Path = BAR_CO
         ab = widgets.setdefault(anchor, {})
         ab["margin_x"] = base_x
         ab["margin_y"] = base_y
+        # The group follows the dropped widget's edge anchoring (the group's
+        # position is the anchor's).
+        ab["anchor_x"] = block["anchor_x"]
+        ab["anchor_y"] = block["anchor_y"]
     ok = _write(data, config_path)
     return {"ok": ok, "snapped": True, "group": group, "axis": group_axis}
 
@@ -349,10 +490,13 @@ def set_opacity(value: float, config_path: Path = BAR_CONFIG) -> bool:
 
 
 def save_layout(layout: dict, config_path: Path = BAR_CONFIG) -> bool:
-    """Persist a computed layout: set each widget's margin to its on-screen x/y.
+    """Persist a *user-made* widget arrangement (set each margin to its x/y).
 
-    Called before a reload so the live arrangement (including a laid-out snap
-    group's clamped base) round-trips exactly. Group membership is untouched.
+    Only positions the user actually dropped belong here: a live rect can be
+    the derived, clamped on-screen position (a layout that was shrunk to fit a
+    PiP screen), and writing that back would destroy the arrangement. The
+    caller passes ``WidgetMove.committed`` (drops not yet confirmed), never the
+    computed layout.
     """
     try:
         data = json.loads(config_path.read_text())
@@ -381,16 +525,35 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--id", required=True)
     sp.add_argument("--x", type=int, required=True)
     sp.add_argument("--y", type=int, required=True)
+    sp.add_argument("--edge-x", default="none")
+    sp.add_argument("--edge-y", default="none")
     np_ = sub.add_parser("snap")
     np_.add_argument("--id", required=True)
     np_.add_argument("--x", type=int, required=True)
     np_.add_argument("--y", type=int, required=True)
     np_.add_argument("--rects", required=True)
+    np_.add_argument("--edge-x", default="none")
+    np_.add_argument("--edge-y", default="none")
     sv = sub.add_parser("save")
     sv.add_argument("--layout", required=True)
+    rf = sub.add_parser("refit")
+    rf.add_argument("--old-sig", default="")
+    rf.add_argument("--new-sig", default="")
+    rf.add_argument("--screen", required=True)
+    rf.add_argument("--heights")
+    rf.add_argument("--boundary", type=int, default=41)
     so = sub.add_parser("set-opacity")
     so.add_argument("--value", type=float, required=True)
     args = ap.parse_args(argv)
+
+    if args.action == "refit":
+        try:
+            heights = json.loads(args.heights) if args.heights else None
+        except ValueError:
+            heights = None
+        print(json.dumps(refit_config(args.old_sig, args.new_sig, args.screen,
+                                      heights, boundary=args.boundary)))
+        return 0
 
     if args.action == "set-opacity":
         ok = set_opacity(args.value)
@@ -398,7 +561,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if args.action == "set":
-        ok = set_position(args.id, args.x, args.y)
+        ok = set_position(args.id, args.x, args.y, edge_x=args.edge_x, edge_y=args.edge_y)
         print(json.dumps({"ok": ok}))
         return 0 if ok else 1
 
@@ -416,7 +579,8 @@ def main(argv: list[str] | None = None) -> int:
             rects = json.loads(args.rects)
         except ValueError:
             rects = {}
-        print(json.dumps(snap(args.id, args.x, args.y, rects)))
+        print(json.dumps(snap(args.id, args.x, args.y, rects,
+                              edge_x=args.edge_x, edge_y=args.edge_y)))
         return 0
 
     try:

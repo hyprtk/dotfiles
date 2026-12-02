@@ -41,17 +41,21 @@ PanelWindow {
         { glyph: "\uf05a", label: "About hyprtk-bar-qt", act: "about" }
     ]
 
-    // Persist the live widget layout before reloading, so a reload restores the
-    // current arrangement. Save each widget's ACTUAL on-screen rect (from
-    // WidgetMove), not the computed layout — the layout can lag a just-dropped
-    // (or still-held) move, whereas the rects are what the user sees.
+    // Persist a just-dropped position before reloading. Only drops the user has
+    // actually made and whose async save has not been confirmed yet belong
+    // here: the live rects can be the *derived* position (a layout clamped to
+    // fit a PiP screen), and writing that back would strand the whole layout in
+    // the middle of the screen when the resolution returns.
     readonly property string saveBackend:
         Qt.resolvedUrl("../backend/hyprtk_bar_qt/widgets_layout.py").toString().replace("file://", "")
     function currentRects() {
         const out = ({});
         const r = WidgetMove.rects || ({});
-        for (const id in r)
-            out[id] = { x: Math.round(r[id].x), y: Math.round(r[id].y) };
+        const held = WidgetMove.committed || ({});
+        for (const id in held) {
+            if (r[id])
+                out[id] = { x: Math.round(r[id].x), y: Math.round(r[id].y) };
+        }
         return out;
     }
     Process {

@@ -128,6 +128,16 @@ Singleton {
                                r ? r.w : 0, r ? r.h : 0);
         const x = cl.x;
         const y = cl.y;
+        // A drop against the right/bottom edge is recorded as an anchor, so the
+        // layout follows that edge when an output changes size (PiP, a mode
+        // switch) instead of staying in the coordinates of the old screen.
+        const s = Screens.focused();
+        const sw = s ? s.width : 0;
+        const sh = s ? s.height : 0;
+        const w = r ? r.w : 0;
+        const h = r ? r.h : 0;
+        const edgeX = (sw > 0 && x >= sw - root.boundary - w - 1) ? "right" : "none";
+        const edgeY = (sh > 0 && y >= sh - root.boundary - h - 1) ? "bottom" : "none";
         // Hold the dropped position until the config reload reflects it.
         const c = Object.assign({}, root.committed);
         c[id] = { x: x, y: y };
@@ -135,6 +145,7 @@ Singleton {
         // Persist + snap to the nearest adjacent widget (if any).
         saveProc.command = ["python3", root.saveBackend, "snap",
             "--id", id, "--x", String(x), "--y", String(y),
+            "--edge-x", edgeX, "--edge-y", edgeY,
             "--rects", JSON.stringify(root.rects)];
         saveProc.running = true;
         settleTimer.interval = 1500;

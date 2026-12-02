@@ -169,6 +169,36 @@ ShellRoot {
             return screens.map(s => s.name + ":" + s.width + "x" + s.height + "@" + s.scale).join("|");
         }
 
+        // Re-anchoring is driven from here because a mode change is an output
+        // event: a widget (or snap group) dropped against an edge follows it.
+        function refitFor(oldSig, newSig) {
+            const spot = Screens.focused();
+            if (!spot || oldSig.length === 0 || oldSig === newSig) {
+                desktopWidgets.active = true;
+                return;
+            }
+            refitProc.command = ["python3", WidgetLayout.backend, "refit",
+                "--old-sig", oldSig, "--new-sig", newSig,
+                "--screen", spot.name,
+                "--heights", JSON.stringify(WidgetLayout.sizes),
+                "--boundary", String(Math.max(0, BarConfig.barHeight + 3))];
+            refitProc.running = true;
+        }
+
+        Process {
+            id: refitProc
+            onExited: (code, status) => {
+                refitWatchdog.stop();
+                desktopWidgets.active = true;
+            }
+        }
+        // Never leave the widgets gone because the backend could not start.
+        Timer {
+            id: refitWatchdog
+            interval: 2000
+            onTriggered: desktopWidgets.active = true
+        }
+
         onSignatureChanged: {
             // The first value arrives right after start-up; only a later change
             // means an output really moved.
@@ -178,9 +208,13 @@ ShellRoot {
             }
             if (signature === built)
                 return;
+            const previous = built;
             built = signature;
             active = false;
-            Qt.callLater(function() { desktopWidgets.active = true; });
+            refitWatchdog.restart();
+            // Rebuild only once the re-anchoring has been written, so the new
+            // frames start from the corrected margins instead of jumping.
+            Qt.callLater(function() { desktopWidgets.refitFor(previous, signature); });
         }
     }
 

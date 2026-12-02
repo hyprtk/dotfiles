@@ -43,7 +43,7 @@ PanelWindow {
     function _gx() {
         const sw = frame.screen ? frame.screen.width : 0;
         if (pos.left)
-            return frame.effMarginX;
+            return frame.freeX;
         if (pos.right)
             return sw - frame.effMarginX - frame.width;
         return Math.round((sw - frame.width) / 2);
@@ -51,10 +51,30 @@ PanelWindow {
     function _gy() {
         const sh = frame.screen ? frame.screen.height : 0;
         if (pos.top)
-            return frame.effMarginY;
+            return frame.freeY;
         if (pos.bottom)
             return sh - frame.effMarginY - frame.height;
         return Math.round((sh - frame.height) / 2);
+    }
+    // A free position is stored in pixels, so a screen that shrinks (PiP/PBP)
+    // would otherwise leave the widget hanging off the right/bottom edge. The
+    // *displayed* offset is clamped into the usable area; the stored margin is
+    // untouched, so the widget returns when the screen grows back (and a widget
+    // dropped against an edge is re-anchored by the refit in shell.qml). _gx/_gy
+    // use the same values, so the move hit-test tracks what is on screen.
+    readonly property int freeX: {
+        const sw = frame.screen ? frame.screen.width : 0;
+        const lo = Math.max(frame.effMarginX, frame.boundary);
+        if (sw <= 0)
+            return lo;
+        return Math.min(lo, Math.max(frame.boundary, sw - frame.boundary - frame.width));
+    }
+    readonly property int freeY: {
+        const sh = frame.screen ? frame.screen.height : 0;
+        const lo = Math.max(frame.effMarginY, frame.boundary);
+        if (sh <= 0)
+            return lo;
+        return Math.min(lo, Math.max(frame.boundary, sh - frame.boundary - frame.height));
     }
     // Natural (unconstrained) content size — used for snap-group cells. Measured
     // at the widget's base scale and FROZEN while snapped, so the cell size never
@@ -90,6 +110,10 @@ PanelWindow {
     // the hit-test rect goes stale and the widget can no longer be grabbed.
     onEffMarginXChanged: _register()
     onEffMarginYChanged: _register()
+    // The display clamp moves a widget when its screen shrinks, which the
+    // margins above do not reflect.
+    onFreeXChanged: _register()
+    onFreeYChanged: _register()
     // Natural height can change as content loads (e.g. sysinfo/weather), so
     // re-register the size when the content's implicit height changes. Only
     // re-freeze while unsnapped: a snapped widget's content is scaled, and
@@ -144,9 +168,9 @@ PanelWindow {
     anchors.bottom: pos.bottom
     anchors.left: pos.left
     anchors.right: pos.right
-    margins.top: pos.top ? Math.max(frame.effMarginY, frame.boundary) : 0
+    margins.top: pos.top ? frame.freeY : 0
     margins.bottom: pos.bottom ? Math.max(frame.effMarginY, frame.boundary) : 0
-    margins.left: pos.left ? Math.max(frame.effMarginX, frame.boundary) : 0
+    margins.left: pos.left ? frame.freeX : 0
     margins.right: pos.right ? Math.max(frame.effMarginX, frame.boundary) : 0
 
     implicitWidth: frame.effWidth

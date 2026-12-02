@@ -1,5 +1,31 @@
 # Changelog
 
+## [v1.20.22] - 2026-12-02
+
+### Fixes
+
+- **Desktop widgets keep their place across a PiP/PBP switch.** Widget positions
+  are stored in pixels, so a column on the right edge of a 3840x1080 panel was
+  clamped to the PiP-sized (1920x1080) right edge — and that clamped position is
+  what got saved. Switching PiP off then left the column half-way across the
+  desktop. The bar now clamps a free widget's *displayed* offset into the usable
+  area without touching the stored margin, records an edge anchor when a widget
+  is dropped against the right/bottom edge (`anchor_x` / `anchor_y`), and
+  re-anchors that group or widget when an output changes size. The bar menu's
+  Reload no longer writes a derived (clamped) position into the config, which is
+  what used to destroy the real arrangement permanently.
+  - **hyprtk-bar-qt 0.43.34** carries the fix (`WidgetFrame`, `WidgetMove`,
+    `shell.qml`'s mode-change rebuild, `BarMenu`, `widgets_layout.py refit`).
+  - Verified live on DP-2: 3840x1080 → 1920x1080 (widgets clamp to the PiP right
+    edge, config untouched) → drag the column to that edge → back to 3840x1080,
+    and it returns to the right edge with the other widgets untouched.
+  - This release also picks up **hyprtk-bar-qt 0.43.33** (the openSUSE pywal
+    policy fix), which had been published but never vendored into merged.
+
+Gate: T1 1402 resolvable / 26 AUR / 88 allow-listed / 0 unexpected, T2 9/9,
+audit 1517 rows / 0 Unexpected / 0 TODO — unchanged from v1.20.21, as expected
+for app code that adds no package names.
+
 ## [v1.20.21] - 2026-12-01
 
 ### Added
