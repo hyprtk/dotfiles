@@ -1,5 +1,28 @@
 # Changelog
 
+## [v1.20.23] - 2026-12-02
+
+### Fixes
+
+- **Desktop widgets no longer shiver when the screen is small.** With PiP on a
+  32:9 panel (1920x1080) the widget column held its place but jittered: the same
+  surfaces flipped between two cells about once a second, for ever. The snap
+  cell was chasing its own scale — the frame registered its *measured* natural
+  size, the layout built the group's cell from it, the cell scales the content,
+  and a scaled widget measures a different natural size. Only `sysinfo` derives
+  its natural width from its content, and an instrumented run showed it
+  alternating 374 ↔ 351 while the cell alternated 348x191 ↔ 359x185, with ~1.3
+  layout runs a second indefinitely.
+  - **hyprtk-bar-qt 0.43.35** registers the measured size only while a widget is
+    not snapped; the layout already uses `max(config width, measured width)`, so
+    a width set in Settings still grows the cell.
+  - Verified live on DP-2 at 1920x1080: the column holds at the PiP right edge,
+    dragging still works, and no layout process runs while idle.
+
+Gate: carried from v1.20.22 (T1 1402 resolvable / 26 AUR / 88 allow-listed /
+0 unexpected, T2 9/9, audit 1517 rows / 0 Unexpected / 0 TODO) — app code only,
+no package name changed.
+
 ## [v1.20.22] - 2026-12-02
 
 ### Fixes

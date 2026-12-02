@@ -91,7 +91,15 @@ PanelWindow {
 
     function _register() {
         WidgetMove.setGeometry(frame.widgetId, frame._gx(), frame._gy(), frame.width, frame.height);
-        WidgetLayout.setSize(frame.widgetId, frame.naturalWidth, frame.naturalHeight);
+        // Register the measured size only while this widget is NOT snapped. A
+        // widget whose natural width comes from its content (sysinfo measures
+        // its rows) shrinks when the snap cell scales it down, and feeding that
+        // back made the cell chase its own scale — an endless
+        // cell↔scale oscillation (348x191 ↔ 359x185). The layout takes
+        // max(config width, measured width), so a width set in Settings still
+        // grows the cell; nothing is gained by re-measuring inside the group.
+        if (frame.snapScale === 0)
+            WidgetLayout.setSize(frame.widgetId, frame.naturalWidth, frame.naturalHeight);
     }
     // Place on the monitor that is focused when the shell starts (the GTK
     // manager does the same); captured once so widgets do not hop on focus change.

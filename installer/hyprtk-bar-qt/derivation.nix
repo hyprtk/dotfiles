@@ -8,7 +8,7 @@
 
 pkgs.stdenv.mkDerivation rec {
   pname = "hyprtk-bar-qt";
-  version = "0.43.34";
+  version = "0.43.35";
   inherit src;
 
   nativeBuildInputs = [ pkgs.makeWrapper ];

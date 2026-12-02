@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.43.35 — 2026-12-02
+
+- **A snap group no longer shivers when the screen is small.** With PiP on
+  (1920x1080) the widget column sat still but *jittered*: the same surfaces
+  flipped between two cells about once a second, for ever. The cause was a
+  feedback loop in the snap cell, older than the 0.43.34 work: `WidgetFrame`
+  registered its **measured** natural size with the layout, the layout made the
+  group's cell out of it, the cell scales the widget's content, and a scaled
+  widget measures a different natural size — so the cell chased its own scale.
+  `sysinfo` is the one widget whose natural width comes from its content, and
+  an instrumented run showed exactly that: its width alternating 374 ↔ 351 as
+  the cell alternated 348x191 ↔ 359x185, with ~1.3 `widgets_layout.py` runs a
+  second, indefinitely.
+  - The measured size is now registered only while the widget is **not**
+    snapped. The layout already uses `max(config width, measured width)`, so a
+    width set in Settings still grows the cell; re-measuring inside the group
+    only ever fed the loop.
+  - Verified live on DP-2 at 1920x1080: the column holds at the PiP right edge
+    (1519,41 360x165), dragging still works (a drop against the edge records
+    `anchor_x=right`), and no layout process runs while idle.
+
 ## 0.43.34 — 2026-12-02
 
 - **A PiP/PBP switch no longer strands the desktop widgets in the middle of the
