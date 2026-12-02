@@ -116,6 +116,30 @@ Singleton {
         root.moving = true;
         root.status = "Moving " + id;
     }
+    // Positions in the config are authored on the output's full-size geometry;
+    // on a smaller (PiP) screen the widgets are drawn zoomed and their offsets
+    // mapped, so a drop has to be converted back before it is stored, or the
+    // layout would come back in the small screen's coordinate space.
+    function _refFor(name) {
+        return WidgetScale.referenceFor(name);
+    }
+    // Display offset -> authored offset. The box is drawn at `k` of its authored
+    // size, so the authored box is box/k (not box scaled by the axis ratio: the
+    // zoom is uniform even when only one axis of the screen changed).
+    function _toRef(v, box, area, refArea) {
+        const s = Screens.focused();
+        if (!s || !refArea || !area || area <= 0)
+            return v;
+        const k = WidgetScale.ratioFor(s.name, s.width, s.height);
+        if (k >= 0.999)
+            return v;
+        const b = root.boundary;
+        const tDisp = Math.max(1, area - 2 * b - box);
+        const tRef = Math.max(1, refArea - 2 * b - box / k);
+        const frac = Math.min(1, Math.max(0, (v - b) / tDisp));
+        return Math.round(b + frac * tRef);
+    }
+
     function stop() {
         if (!root.moving) {
             root.selecting = false;
@@ -126,27 +150,50 @@ Singleton {
         const cl = root._clamp(root.baseX + (root.curX - root.startX),
                                root.baseY + (root.curY - root.startY),
                                r ? r.w : 0, r ? r.h : 0);
-        const x = cl.x;
-        const y = cl.y;
-        // A drop against the right/bottom edge is recorded as an anchor, so the
-        // layout follows that edge when an output changes size (PiP, a mode
-        // switch) instead of staying in the coordinates of the old screen.
         const s = Screens.focused();
         const sw = s ? s.width : 0;
         const sh = s ? s.height : 0;
         const w = r ? r.w : 0;
         const h = r ? r.h : 0;
-        const edgeX = (sw > 0 && x >= sw - root.boundary - w - 1) ? "right" : "none";
-        const edgeY = (sh > 0 && y >= sh - root.boundary - h - 1) ? "bottom" : "none";
+        const ref = s ? root._refFor(s.name) : null;
+        // A snapped member moves with its group, so the un-map uses the group's
+        // room (a full-height column has almost none: it stays at the top).
+        const over = WidgetLayout.forId(id);
+        const boxW = (over && over.gw > 0) ? over.gw : w;
+        const boxH = (over && over.gh > 0) ? over.gh : h;
+        // Back to the authored (reference) space before persisting.
+        const x = root._toRef(cl.x, boxW, sw, ref ? ref.w : 0);
+        const y = root._toRef(cl.y, boxH, sh, ref ? ref.h : 0);
+        // A drop against the right/bottom edge is recorded as an anchor, so the
+        // layout follows that edge when an output changes size (PiP, a mode
+        // switch) instead of staying in the coordinates of the old screen.
+        const edgeX = (sw > 0 && cl.x >= sw - root.boundary - w - 1) ? "right" : "none";
+        const edgeY = (sh > 0 && cl.y >= sh - root.boundary - h - 1) ? "bottom" : "none";
         // Hold the dropped position until the config reload reflects it.
         const c = Object.assign({}, root.committed);
-        c[id] = { x: x, y: y };
+        c[id] = { x: Math.round(cl.x), y: Math.round(cl.y) };
         root.committed = c;
+        // Rects go to the backend in the authored space too, so snapping against
+        // a neighbour works the same at any zoom.
+        const rects = {};
+        for (const oid in root.rects) {
+            const rr = root.rects[oid];
+            const ov = WidgetLayout.forId(oid);
+            const rw = (ov && ov.gw > 0) ? ov.gw : rr.w;
+            const rh = (ov && ov.gh > 0) ? ov.gh : rr.h;
+            rects[oid] = {
+                x: root._toRef(rr.x, rw, sw, ref ? ref.w : 0),
+                y: root._toRef(rr.y, rh, sh, ref ? ref.h : 0),
+                w: rr.w,
+                h: rr.h
+            };
+        }
+        rects[id] = { x: x, y: y, w: w, h: h };
         // Persist + snap to the nearest adjacent widget (if any).
         saveProc.command = ["python3", root.saveBackend, "snap",
             "--id", id, "--x", String(x), "--y", String(y),
             "--edge-x", edgeX, "--edge-y", edgeY,
-            "--rects", JSON.stringify(root.rects)];
+            "--rects", JSON.stringify(rects)];
         saveProc.running = true;
         settleTimer.interval = 1500;
         settleTimer.restart();

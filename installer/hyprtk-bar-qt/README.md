@@ -3,7 +3,7 @@
 <img src="docs/branding/banner.png" alt="hyprtk-bar-qt — part of the hyprtk suite" width="100%" />
 
 [![suite](https://img.shields.io/badge/suite-hyprtk-02DEDE?style=flat-square&labelColor=05060B)](https://github.com/hyprtk)
-[![version](https://img.shields.io/badge/version-0.43.35-FD4FB6?style=flat-square&labelColor=05060B)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.43.36-FD4FB6?style=flat-square&labelColor=05060B)](CHANGELOG.md)
 [![wiki](https://img.shields.io/badge/wiki-bar-qt-C084FC?style=flat-square&labelColor=05060B)](https://github.com/hyprtk/hyprtk-bar-qt/wiki)
 [![license](https://img.shields.io/badge/license-GPL--2.0-5FB8F5?style=flat-square&labelColor=05060B)](LICENSE)
 
@@ -231,6 +231,13 @@ staying in the coordinates of the old screen. A widget that was not dropped
 against an edge keeps its pixel position; anything that would fall outside a
 shrunken screen is clamped on screen for display only and returns when the
 screen grows back.
+
+The whole widget layer also zooms with the screen: on a PiP-sized output the
+widgets are drawn at `min(w/fullW, h/fullH)` of their authored size, with their
+offsets keeping the share of the usable area they had (a right-edge column stays
+on the right edge). The authored geometry — the largest size each output has
+been seen at — lives in `~/.cache/hyprtk-bar-qt/widgets-area.json`, and the
+config itself is never rewritten by the zoom.
 
 Notifications (the `org.freedesktop.Notifications` daemon + toasts) are
 **enabled by default**; only one process can own that bus name, so the bar kills

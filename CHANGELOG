@@ -1,5 +1,29 @@
 # Changelog
 
+## [v1.20.24] - 2026-12-02
+
+### Added
+
+- **The desktop widgets scale with the screen.** On a PiP/PBP-sized output the
+  widget layer stayed full size, so the column and the free widgets looked twice
+  as large as the desktop they sat on — only the snap group shrank. Every widget
+  is now drawn at `min(curW/fullW, curH/fullH)` of its authored size, with its
+  offset keeping the share of the usable area it had, so the desktop reads as
+  the same layout at a smaller scale. The full size is remembered per output
+  (the largest geometry seen, in `~/.cache/hyprtk-bar-qt/widgets-area.json`), so
+  a bar restart while PiP is on still knows it, and the config is never
+  rewritten — switching PiP off returns everything to the authored layout.
+  - **hyprtk-bar-qt 0.43.36** carries it: a free widget is a true zoom (pill,
+    border, text and cog), a snapped member's cell and gap scale with the group
+    anchor mapped onto the right edge, and a drag made while zoomed is converted
+    back to the authored space before it is saved.
+  - Verified live on DP-2 at 1920x1080: column 210x96 on the right edge, weather
+    250x93 bottom-left, visualizer 210x60 mid-bottom.
+
+Gate: carried from v1.20.22 (T1 1402 resolvable / 26 AUR / 88 allow-listed /
+0 unexpected, T2 9/9, audit 1517 rows / 0 Unexpected / 0 TODO) — app code only,
+no package name changed.
+
 ## [v1.20.23] - 2026-12-02
 
 ### Fixes

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.43.36 — 2026-12-02
+
+- **The desktop widgets scale with the screen.** On a PiP/PBP-sized output
+  (1920x1080 on a 32:9 panel) the widget layer stayed full size, so the column
+  and the free widgets looked twice as large as the desktop they sat on — only
+  the snap group shrank. Every widget is now drawn at
+  `min(curW/fullW, curH/fullH)` of its authored size, with its offset mapped
+  through the share of the usable area it had, so the desktop reads as the same
+  layout at a smaller scale. The full size is remembered per output — the
+  largest geometry seen, in `~/.cache/hyprtk-bar-qt/widgets-area.json` — so a
+  bar restart while PiP is on still knows it.
+  - A free widget is a true zoom: the pill, its border, its text and its cog are
+    drawn at the authored size and scaled, so nothing re-flows.
+  - A snapped member's cell and gap are scaled (its content scales with the
+    cell, as before) and the group's stored anchor is mapped through
+    `travel_map`, so a right-edge column stays on the right edge and a
+    bottom-left widget stays in the corner.
+  - The stored config is never rewritten: switching PiP off returns everything
+    to the authored layout. A drag made while zoomed is converted back to the
+    authored space before it is saved — against the group's room for a snapped
+    member (a full-height column has none, so it stays put), against the
+    widget's own for a free one.
+  - Backend: `widgets_layout.py area` records an output's full-size geometry;
+    `layout --scale --ref` does the mapping; `layout` now also reports each
+    group's own box (`gx/gy/gw/gh`) for the drag conversion.
+- Verified live on DP-2 at 1920x1080: column 210x96 on the right edge, weather
+  250x93 bottom-left, visualizer 210x60 mid-bottom, stable in both directions.
+- Tests: 187.
+
 ## 0.43.35 — 2026-12-02
 
 - **A snap group no longer shivers when the screen is small.** With PiP on

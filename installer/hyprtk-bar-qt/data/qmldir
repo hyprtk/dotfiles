@@ -5,6 +5,7 @@ singleton Widgets 1.0 Widgets.qml
 singleton WidgetData 1.0 WidgetData.qml
 singleton WidgetLayout 1.0 WidgetLayout.qml
 singleton WidgetMove 1.0 WidgetMove.qml
+singleton WidgetScale 1.0 WidgetScale.qml
 singleton MenuConfig 1.0 MenuConfig.qml
 singleton LauncherConfig 1.0 LauncherConfig.qml
 singleton LauncherTheme 1.0 LauncherTheme.qml

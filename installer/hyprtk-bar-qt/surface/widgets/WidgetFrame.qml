@@ -39,6 +39,44 @@ PanelWindow {
     // fonts cap at the widget's base size.
     readonly property real textScale: Math.min(frame.effScale, 1.0)
 
+    // ── zoom for a smaller screen ───────────────────────────────────────
+    // Positions and sizes are authored on the output's remembered full-size
+    // geometry (WidgetScale). A smaller screen (PiP/PBP, a resolution switch)
+    // draws every widget zoomed and maps its offset through the same relative
+    // share, so the desktop reads as the same layout at a smaller scale. The
+    // stored config is never rewritten; switching back is automatic.
+    readonly property bool snapped: frame.snapScale > 0
+    readonly property string outputName: frame.screen ? frame.screen.name : ""
+    readonly property int outputW: frame.screen ? frame.screen.width : 0
+    readonly property int outputH: frame.screen ? frame.screen.height : 0
+    readonly property var refGeo: WidgetScale.areas[frame.outputName] || null
+    readonly property real screenScale: {
+        const r = frame.refGeo;
+        if (!r || !frame.outputW || !frame.outputH)
+            return 1;
+        return Math.max(0.25, Math.min(1, frame.outputW / r.w, frame.outputH / r.h));
+    }
+    // A snap group's cell is already computed at the zoomed size, so only the
+    // widgets outside a group are transformed here.
+    readonly property real displayScale: frame.snapped ? 1.0 : frame.screenScale
+
+    // Reference-space box (the layout cell when snapped, else the widget's own
+    // size) and the box actually drawn.
+    readonly property int baseWidth: frame.effWidth
+    readonly property int baseHeight: frame.effHeight > 0
+        ? frame.effHeight
+        : contentCol.implicitHeight + frame.padding * 2
+    readonly property int displayWidth: Math.round(frame.baseWidth * frame.displayScale)
+    readonly property int displayHeight: Math.round(frame.baseHeight * frame.displayScale)
+
+    // Map a stored offset from the reference usable area onto this screen.
+    function _travel(v, boxOld, boxNew, usableOld, usableNew) {
+        if (!frame.refGeo || !frame.outputW || !frame.outputH)
+            return v;
+        const b = frame.boundary;
+        return b + WidgetScale.travelMap(v - b, boxOld, boxNew, usableOld, usableNew);
+    }
+
     // Global rect (single monitor origin) for hit-testing a move.
     function _gx() {
         const sw = frame.screen ? frame.screen.width : 0;
@@ -58,23 +96,27 @@ PanelWindow {
     }
     // A free position is stored in pixels, so a screen that shrinks (PiP/PBP)
     // would otherwise leave the widget hanging off the right/bottom edge. The
-    // *displayed* offset is clamped into the usable area; the stored margin is
+    // *displayed* offset is mapped into the usable area; the stored margin is
     // untouched, so the widget returns when the screen grows back (and a widget
-    // dropped against an edge is re-anchored by the refit in shell.qml). _gx/_gy
-    // use the same values, so the move hit-test tracks what is on screen.
+    // dropped against an edge is re-anchored by the refit in shell.qml).
+    // _gx/_gy use the same values, so the move hit-test tracks what is on screen.
     readonly property int freeX: {
-        const sw = frame.screen ? frame.screen.width : 0;
-        const lo = Math.max(frame.effMarginX, frame.boundary);
-        if (sw <= 0)
-            return lo;
-        return Math.min(lo, Math.max(frame.boundary, sw - frame.boundary - frame.width));
+        const raw = Math.max(frame.effMarginX, frame.boundary);
+        if (frame.snapped)
+            return raw;
+        const b = frame.boundary;
+        return frame._travel(raw, frame.baseWidth, frame.displayWidth,
+                             Math.max(1, (frame.refGeo ? frame.refGeo.w : 0) - 2 * b),
+                             Math.max(1, frame.outputW - 2 * b));
     }
     readonly property int freeY: {
-        const sh = frame.screen ? frame.screen.height : 0;
-        const lo = Math.max(frame.effMarginY, frame.boundary);
-        if (sh <= 0)
-            return lo;
-        return Math.min(lo, Math.max(frame.boundary, sh - frame.boundary - frame.height));
+        const raw = Math.max(frame.effMarginY, frame.boundary);
+        if (frame.snapped)
+            return raw;
+        const b = frame.boundary;
+        return frame._travel(raw, frame.baseHeight, frame.displayHeight,
+                             Math.max(1, (frame.refGeo ? frame.refGeo.h : 0) - 2 * b),
+                             Math.max(1, frame.outputH - 2 * b));
     }
     // Natural (unconstrained) content size — used for snap-group cells. Measured
     // at the widget's base scale and FROZEN while snapped, so the cell size never
@@ -181,10 +223,8 @@ PanelWindow {
     margins.left: pos.left ? frame.freeX : 0
     margins.right: pos.right ? Math.max(frame.effMarginX, frame.boundary) : 0
 
-    implicitWidth: frame.effWidth
-    implicitHeight: frame.effHeight > 0
-        ? frame.effHeight
-        : contentCol.implicitHeight + frame.padding * 2
+    implicitWidth: frame.displayWidth
+    implicitHeight: frame.displayHeight
 
     function _pick(override, base, fallback) {
         if (override.a > 0)
@@ -209,7 +249,13 @@ PanelWindow {
 
     Rectangle {
         id: bg
-        anchors.fill: parent
+        // Authored (reference) size; the whole pill, border, text and cog are
+        // drawn at this size and zoomed by `displayScale`, so a smaller screen
+        // is a true scale of the layout rather than a re-flow.
+        width: frame.baseWidth
+        height: frame.baseHeight
+        scale: frame.displayScale
+        transformOrigin: Item.TopLeft
         radius: frame.radius
         color: Widgets.transparent
             ? "transparent"
@@ -236,42 +282,43 @@ PanelWindow {
             anchors.margins: frame.padding
             spacing: Math.round(8 * frame.effScale)
         }
-    }
 
-    // Cog — opens this widget's own settings popup (separate from the bar's
-    // Settings panel). Kept subtle until hovered so it does not fight the
-    // widget content, and it sits inside the bottom-right padding corner.
-    Rectangle {
-        id: cog
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.rightMargin: Math.max(1, Math.round(frame.padding - 16))
-        anchors.bottomMargin: Math.max(1, Math.round(frame.padding - 16))
-        width: 16
-        height: 16
-        radius: 5
-        z: 20
-        color: frame.settingsOpen
-            ? Theme.alpha(Theme.accent2, 0.3)
-            : cogHover.hovered ? Theme.alpha(Theme.accent2, 0.2) : "transparent"
+        // Cog — opens this widget's own settings popup (separate from the bar's
+        // Settings panel). Kept subtle until hovered so it does not fight the
+        // widget content, and it sits inside the bottom-right padding corner.
+        Rectangle {
+            id: cog
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.rightMargin: Math.max(1, Math.round(frame.padding - 16))
+            anchors.bottomMargin: Math.max(1, Math.round(frame.padding - 16))
+            width: 16
+            height: 16
+            radius: 5
+            z: 20
+            color: frame.settingsOpen
+                ? Theme.alpha(Theme.accent2, 0.3)
+                : cogHover.hovered ? Theme.alpha(Theme.accent2, 0.2) : "transparent"
 
-        Text {
-            anchors.centerIn: parent
-            text: "\uf013"
-            color: frame.settingsOpen ? Theme.accent : frame.widgetAccent
-            opacity: frame.settingsOpen || cogHover.hovered ? 0.95 : 0.35
-            font.family: BarConfig.glyphFont
-            font.pixelSize: 10
-        }
+            Text {
+                anchors.centerIn: parent
+                text: "\uf013"
+                color: frame.settingsOpen ? Theme.accent : frame.widgetAccent
+                opacity: frame.settingsOpen || cogHover.hovered ? 0.95 : 0.35
+                font.family: BarConfig.glyphFont
+                font.pixelSize: 10
+            }
 
-        HoverHandler { id: cogHover }
-        MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-                UiState.widgetSettingsId = frame.widgetId;
-                UiState.widgetSettingsOpen = !frame.settingsOpen;
+            HoverHandler { id: cogHover }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    UiState.widgetSettingsId = frame.widgetId;
+                    UiState.widgetSettingsOpen = !frame.settingsOpen;
+                }
             }
         }
     }
+
 }

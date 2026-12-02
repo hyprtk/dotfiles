@@ -198,12 +198,25 @@ ShellRoot {
             interval: 2000
             onTriggered: desktopWidgets.active = true
         }
+        // Remember this output's full-size geometry: the widgets are authored in
+        // that space and drawn zoomed on a smaller screen (WidgetScale).
+        Process { id: areaProc }
+
+        function noteArea(sig) {
+            const spot = Screens.focused();
+            if (!spot || !spot.width || !spot.height)
+                return;
+            areaProc.command = ["python3", WidgetLayout.backend, "area",
+                "--screen", spot.name, "--w", String(spot.width), "--h", String(spot.height)];
+            areaProc.running = true;
+        }
 
         onSignatureChanged: {
             // The first value arrives right after start-up; only a later change
             // means an output really moved.
             if (built.length === 0) {
                 built = signature;
+                Qt.callLater(function() { desktopWidgets.noteArea(signature); });
                 return;
             }
             if (signature === built)
@@ -215,6 +228,7 @@ ShellRoot {
             // Rebuild only once the re-anchoring has been written, so the new
             // frames start from the corrected margins instead of jumping.
             Qt.callLater(function() { desktopWidgets.refitFor(previous, signature); });
+            desktopWidgets.noteArea(signature);
         }
     }
 

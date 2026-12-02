@@ -66,6 +66,20 @@ Singleton {
         return { x0: b, y0: b, w: Math.max(0, s.width - 2 * b), h: Math.max(0, s.height - 2 * b) };
     }
 
+    // Zoom against the remembered full-size geometry of the focused output, and
+    // that geometry itself (the stored margins are authored in it).
+    readonly property var refArea: {
+        const s = Screens.focused();
+        return s ? WidgetScale.referenceFor(s.name) : null;
+    }
+    readonly property real scale: {
+        const s = Screens.focused();
+        const r = root.refArea;
+        if (!s || !r)
+            return 1;
+        return Math.max(0.25, Math.min(1, s.width / r.w, s.height / r.h));
+    }
+
     function reload() {
         if (!root.hasGroups) {
             root.layout = ({});
@@ -78,7 +92,9 @@ Singleton {
         proc.command = ["python3", root.backend, "layout",
             "--json", JSON.stringify(Widgets.cfg || ({})),
             "--heights", JSON.stringify(root.sizes),
-            "--bounds", JSON.stringify(root.bounds())];
+            "--bounds", JSON.stringify(root.bounds()),
+            "--scale", String(root.scale),
+            "--ref", JSON.stringify(root.refArea ? [root.refArea.w, root.refArea.h] : null)];
         proc.running = true;
     }
 
@@ -100,6 +116,11 @@ Singleton {
     Connections {
         target: Widgets
         function onCfgChanged() { root.schedule(); }
+    }
+    // A first sight of this output at its full size changes the zoom.
+    Connections {
+        target: WidgetScale
+        function onAreasChanged() { root.schedule(); }
     }
     Component.onCompleted: root.schedule()
 

@@ -20,9 +20,9 @@ import tempfile
 from pathlib import Path
 
 try:
-    from .paths import QT_CONFIG
+    from .paths import QT_CACHE, QT_CONFIG
 except ImportError:  # run as a script (python3 widgets_layout.py)
-    from paths import QT_CONFIG
+    from paths import QT_CACHE, QT_CONFIG
 
 # Gap between members of a snap group (matches the GTK bar's SNAP_GAP).
 SNAP_GAP = 10
@@ -38,6 +38,65 @@ SNAP_FIT_MARGIN = 0.97
 SPACING = SNAP_GAP
 
 BAR_CONFIG = QT_CONFIG
+# Remembered full-size geometry per output. Widget positions and sizes are
+# authored in that space; a smaller screen (PiP/PBP) renders them zoomed and
+# mapped, and the stored values are never rewritten.
+AREA_STATE = QT_CACHE / "widgets-area.json"
+
+
+def load_area(path: Path = AREA_STATE) -> dict:
+    """``{output: {w, h}}`` — the largest geometry seen for each output."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def note_area(screen: str, w: int, h: int, path: Path = AREA_STATE) -> bool:
+    """Record *screen* when it is larger than what is stored. True when written."""
+    try:
+        w, h = int(w), int(h)
+    except (TypeError, ValueError):
+        return False
+    if not screen or w <= 0 or h <= 0:
+        return False
+    data = load_area(path)
+    old = data.get(screen) or {}
+    if int(old.get("w") or 0) >= w and int(old.get("h") or 0) >= h:
+        return False
+    data[screen] = {"w": w, "h": h}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".area.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def travel_map(offset: float, box_old: float, box_new: float,
+               usable_old: float, usable_new: float) -> int:
+    """Keep an offset's share of the room it had, when the room changes size.
+
+    Offsets are relative to the usable area's origin. A widget flush against the
+    far edge (offset == usable - box) stays flush, one at the origin stays put,
+    and anything between keeps its relative place — which is what "the same
+    layout on a smaller screen" means.
+    """
+    t_old = float(usable_old) - float(box_old)
+    t_new = float(usable_new) - float(box_new)
+    if t_old < 1.0 or t_new < 1.0:
+        # No room to offset into (the widget fills or overflows the area): the
+        # only meaningful place is the origin.
+        return 0
+    frac = float(offset) / t_old
+    frac = 0.0 if frac < 0 else (1.0 if frac > 1 else frac)
+    return int(round(frac * t_new))
 
 
 def _as_int(v, default: int = 0) -> int:
@@ -79,28 +138,42 @@ def _anchor_xy(block: dict, default: int = 40) -> tuple[int, int]:
     return x, y
 
 
-def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = None) -> dict:
+def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = None,
+           scale: float = 1.0, ref=None) -> dict:
     """``{id: {x, y, w, h}}`` for every widget that is in a snap group.
 
     *heights* maps ``id -> {w, h}`` measured sizes (needed because auto-height
     widgets store ``height: 0`` in the config); *bounds* is the usable area
     ``{w, h}`` the group must fit inside (the cell shrinks to fit, then the
     group is clamped on-screen).
+
+    *scale* shrinks the cell for a smaller screen (the stored sizes are authored
+    on the remembered full-size output, *ref* = ``(w, h)``): the cell and the
+    gaps are multiplied by it and the group's stored anchor is mapped through
+    ``travel_map``, so the layout keeps its share of the usable area.
     """
     heights = heights or {}
     out: dict = {}
+    try:
+        k = max(0.1, min(1.0, float(scale)))
+    except (TypeError, ValueError):
+        k = 1.0
+    gap = max(1, int(round(SNAP_GAP * k)))
     for members in _groups(widgets).values():
         members.sort(key=lambda m: (m[0], m[1]))
         axis = str(members[0][2].get("snap_axis") or "horizontal")
         nat = [_natural(block, heights.get(wid)) for _order, wid, block in members]
-        cell_w = max(n[0] for n in nat)
-        cell_h = max(n[1] for n in nat)
+        # Authored (reference) cell, then the on-screen cell at this scale.
+        cell_src_w = max(n[0] for n in nat)
+        cell_src_h = max(n[1] for n in nat)
+        cell_w = max(1, int(round(cell_src_w * k)))
+        cell_h = max(1, int(round(cell_src_h * k)))
         count = len(members)
 
         if bounds and bounds.get("w") and bounds.get("h"):
             bw, bh = int(bounds["w"]), int(bounds["h"])
-            total_w = count * cell_w + (count - 1) * SNAP_GAP
-            total_h = count * cell_h + (count - 1) * SNAP_GAP
+            total_w = count * cell_w + (count - 1) * gap
+            total_h = count * cell_h + (count - 1) * gap
             fit = min(1.0, bw / total_w if total_w else 1.0, bh / total_h if total_h else 1.0)
             cell_w = max(40, int(cell_w * fit))
             cell_h = max(30, int(cell_h * fit))
@@ -109,6 +182,29 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
         # widget onto an existing group does not relocate the group. The dropped
         # widget is appended (ordered by its on-screen position in ``snap``).
         base_x, base_y = _anchor_xy(members[0][2])
+        # The group's own on-screen span (also reported per member below).
+        span_x = cell_w if axis == "vertical" else count * cell_w + (count - 1) * gap
+        span_y = cell_h if axis == "horizontal" else count * cell_h + (count - 1) * gap
+
+        # The stored anchor lives in the reference space: map it onto this
+        # screen so the group keeps its relative place (a right-edge group stays
+        # on the right edge of a PiP-sized output).
+        if ref and bounds and bounds.get("w") and bounds.get("h"):
+            try:
+                rw, rh = int(ref[0]), int(ref[1])
+            except (TypeError, ValueError, IndexError):
+                rw, rh = 0, 0
+            if rw > 0 and rh > 0:
+                x0 = int(bounds.get("x0") or 0)
+                y0 = int(bounds.get("y0") or 0)
+                span_src_x = cell_src_w if axis == "vertical" else count * cell_src_w + (count - 1) * SNAP_GAP
+                span_src_y = cell_src_h if axis == "horizontal" else count * cell_src_h + (count - 1) * SNAP_GAP
+                usable_r_w = max(1, rw - 2 * x0)
+                usable_r_h = max(1, rh - 2 * y0)
+                base_x = x0 + travel_map(base_x - x0, span_src_x, span_x,
+                                         usable_r_w, int(bounds["w"]))
+                base_y = y0 + travel_map(base_y - y0, span_src_y, span_y,
+                                         usable_r_h, int(bounds["h"]))
 
         # Keep the whole group inside the usable area (origin = the bar inset,
         # so the group is shifted as a unit and the top member is not clamped
@@ -117,8 +213,6 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
             bw, bh = int(bounds["w"]), int(bounds["h"])
             x0 = int(bounds.get("x0") or 0)
             y0 = int(bounds.get("y0") or 0)
-            span_x = cell_w if axis == "vertical" else count * cell_w + (count - 1) * SNAP_GAP
-            span_y = cell_h if axis == "horizontal" else count * cell_h + (count - 1) * SNAP_GAP
             base_x = max(x0, min(base_x, x0 + bw - span_x)) if bw >= span_x else x0
             base_y = max(y0, min(base_y, y0 + bh - span_y)) if bh >= span_y else y0
 
@@ -126,10 +220,14 @@ def layout(widgets: dict, heights: dict | None = None, bounds: dict | None = Non
             scale = min(cell_w / max(nat[i][0], 1), cell_h / max(nat[i][1], 1))
             scale = max(SNAP_SCALE_MIN, min(SNAP_SCALE_MAX, scale)) * SNAP_FIT_MARGIN
             if axis == "vertical":
-                x, y = base_x, base_y + i * (cell_h + SNAP_GAP)
+                x, y = base_x, base_y + i * (cell_h + gap)
             else:
-                x, y = base_x + i * (cell_w + SNAP_GAP), base_y
-            out[wid] = {"x": x, "y": y, "w": cell_w, "h": cell_h, "scale": round(scale, 4)}
+                x, y = base_x + i * (cell_w + gap), base_y
+            # `gx/gy/gw/gh` describe the group itself: a drag is un-mapped back
+            # to the authored space against the group's room, not a single cell's.
+            out[wid] = {"x": x, "y": y, "w": cell_w, "h": cell_h,
+                        "scale": round(scale, 4), "gap": gap,
+                        "gx": base_x, "gy": base_y, "gw": span_x, "gh": span_y}
     return out
 
 
@@ -521,6 +619,12 @@ def main(argv: list[str] | None = None) -> int:
     lp.add_argument("--json", required=True)
     lp.add_argument("--heights")
     lp.add_argument("--bounds")
+    lp.add_argument("--scale", type=float, default=1.0)
+    lp.add_argument("--ref")
+    ar = sub.add_parser("area")
+    ar.add_argument("--screen", required=True)
+    ar.add_argument("--w", type=int, required=True)
+    ar.add_argument("--h", type=int, required=True)
     sp = sub.add_parser("set")
     sp.add_argument("--id", required=True)
     sp.add_argument("--x", type=int, required=True)
@@ -545,6 +649,11 @@ def main(argv: list[str] | None = None) -> int:
     so = sub.add_parser("set-opacity")
     so.add_argument("--value", type=float, required=True)
     args = ap.parse_args(argv)
+
+    if args.action == "area":
+        ok = note_area(args.screen, args.w, args.h)
+        print(json.dumps({"ok": True, "noted": ok, "areas": load_area()}))
+        return 0
 
     if args.action == "refit":
         try:
@@ -587,10 +696,12 @@ def main(argv: list[str] | None = None) -> int:
         widgets = json.loads(args.json)
         heights = json.loads(args.heights) if args.heights else None
         bounds = json.loads(args.bounds) if args.bounds else None
+        ref = json.loads(args.ref) if args.ref else None
     except ValueError:
         print(json.dumps({"layout": {}}))
         return 1
-    print(json.dumps({"layout": layout(widgets, heights, bounds)}))
+    print(json.dumps({"layout": layout(widgets, heights, bounds,
+                                       scale=args.scale, ref=ref)}))
     return 0
 
 
